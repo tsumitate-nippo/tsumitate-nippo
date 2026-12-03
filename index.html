@@ -46,6 +46,10 @@ p{margin:0 0 1.2em;white-space:pre-wrap;word-break:break-word}
 .trend .head .up{color:var(--up)}.trend .head .down{color:var(--down)}
 .trend .head small{color:var(--sub);font-size:12px;width:100%}
 #trendplot{width:100%;height:240px}
+.news{margin:0 0 20px;padding:0;list-style:none;border-top:1px solid var(--line)}
+.news li{padding:8px 2px;border-bottom:1px solid var(--line);line-height:1.6;font-size:15px}
+.news li span{color:var(--sub);font-size:12px;margin-left:6px;white-space:nowrap}
+h3.sec{font-size:13px;color:var(--sub);margin:0 0 4px;font-weight:600}
 .fig{margin:0 0 1.4em;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 6px 6px}
 .fig h3{font-size:14px;margin:0 6px 4px;line-height:1.5}
 .fig .plot{width:100%;min-height:260px}
@@ -97,7 +101,7 @@ async function show(i) {
     `<span class="ret ${r.return_pct >= 0 ? "up" : "down"}">S&amp;P500 ${r.return_pct >= 0 ? "+" : ""}${r.return_pct.toFixed(2)}%</span>`;
   const links = r.links.length ? `<div class="links">出典：${r.links.map((l) =>
     `<a href="${esc(l.url)}" rel="noopener noreferrer" target="_blank">${esc(l.title || l.url)}</a>`).join("、")}</div>` : "";
-  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` +
+  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` + newsHtml(r.news) +
     r.blocks.map((b, k) => `<p>${body(b.text)}</p>` + (b.figure ?
       `<figure class="fig"><h3>${esc(b.figure.title)}</h3><div class="plot" id="plot${k}"></div><small>${esc(b.figure.note)}</small></figure>` : "")).join("") + links;
   window.scrollTo(0, 0);
@@ -257,6 +261,13 @@ function save() {
     localStorage.setItem("nippo:trendKey", trendKey);
     localStorage.setItem("nippo:trendRange", trendRange);
   } catch (e) {}
+}
+
+// 報道の見出し
+function newsHtml(items) {
+  if (!items || !items.length) return "";
+  return `<h3 class="sec">報道の見出し<small>（英語の見出しを訳したもの）</small></h3><ul class="news">` +
+    items.map((n) => `<li>${esc(n.text)}${n.source ? `<span>${esc(n.source)}</span>` : ""}</li>`).join("") + `</ul>`;
 }
 
 async function start() {
