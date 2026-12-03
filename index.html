@@ -26,6 +26,10 @@ p{margin:0 0 1.2em;white-space:pre-wrap;word-break:break-word}
 .links{border-top:1px solid var(--line);padding-top:12px;font-size:14px}
 .links a{color:var(--accent)}
 .note{color:var(--sub);font-size:13px;border-top:1px solid var(--line);margin-top:24px;padding-top:12px}
+.fig{margin:0 0 1.4em;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 6px 6px}
+.fig h3{font-size:14px;margin:0 6px 4px;line-height:1.5}
+.fig .plot{width:100%;min-height:260px}
+.fig small{display:block;color:var(--sub);font-size:12px;line-height:1.6;margin:4px 6px 0}
 .nav{display:flex;justify-content:space-between;gap:8px;margin-top:16px}
 .nav button{flex:1;font:inherit;font-size:15px;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .nav button:disabled{opacity:.35}
@@ -74,8 +78,45 @@ async function show(i) {
   const links = r.links.length ? `<div class="links">出典：${r.links.map((l) =>
     `<a href="${esc(l.url)}" rel="noopener noreferrer" target="_blank">${esc(l.title || l.url)}</a>`).join("、")}</div>` : "";
   $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` +
-    r.blocks.map((b) => `<p>${body(b.text)}</p>`).join("") + links;
+    r.blocks.map((b, k) => `<p>${body(b.text)}</p>` + (b.figure ?
+      `<figure class="fig"><h3>${esc(b.figure.title)}</h3><div class="plot" id="plot${k}"></div><small>${esc(b.figure.note)}</small></figure>` : "")).join("") + links;
   window.scrollTo(0, 0);
+  const figs = r.blocks.map((b, k) => [b, k]).filter(([b]) => b.figure);
+  if (figs.length) {
+    await loadPlotly();
+    for (const [b, k] of figs) drawFigure(document.getElementById("plot" + k), b.figure.figure);
+  }
+}
+
+// 図の部品は、図のある日だけ読み込む
+let plotlyReady = null;
+function loadPlotly() {
+  if (!plotlyReady) plotlyReady = new Promise((ok, ng) => {
+    const sc = document.createElement("script");
+    sc.src = "vendor/plotly.min.js";
+    sc.onload = ok;
+    sc.onerror = ng;
+    document.head.appendChild(sc);
+  });
+  return plotlyReady;
+}
+
+// 地色と文字色はページに合わせる（アプリの図は明るい地色で作られている）
+function drawFigure(el, fig) {
+  const css = getComputedStyle(document.documentElement);
+  const fg = css.getPropertyValue("--fg").trim();
+  const sub = css.getPropertyValue("--sub").trim();
+  const line = css.getPropertyValue("--line").trim();
+  const layout = Object.assign({}, fig.layout, {
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+    font: Object.assign({}, (fig.layout || {}).font, {color: fg}),
+    autosize: true, width: undefined, title: undefined,
+    margin: Object.assign({}, (fig.layout || {}).margin, {r: 32})
+  });
+  for (const k of Object.keys(layout)) {
+    if (/^[xy]axis\d*$/.test(k)) layout[k] = Object.assign({}, layout[k], {automargin: true, gridcolor: line, zerolinecolor: line, tickfont: Object.assign({}, layout[k].tickfont, {color: sub})});
+  }
+  Plotly.newPlot(el, fig.data, layout, {displayModeBar: false, responsive: true});
 }
 
 async function start() {
