@@ -1,5 +1,5 @@
 // 画面の部品は手元に置き、日報のデータは毎回取りに行く（つながらないときだけ手元の分を使う）
-const CACHE = "nippo-v3";
+const CACHE = "nippo-v4";
 const SHELL = ["./", "index.html", "manifest.json", "icon.svg", "vendor/plotly.min.js"];
 
 self.addEventListener("install", (e) => {

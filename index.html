@@ -33,6 +33,19 @@ p{margin:0 0 1.2em;white-space:pre-wrap;word-break:break-word}
 .board .c{font-size:13px;font-variant-numeric:tabular-nums}
 .board .c.up{color:var(--up)}.board .c.down{color:var(--down)}.board .c.flat{color:var(--sub)}
 .board>.wide{grid-column:1/-1}
+.trend{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:0 0 20px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button,.ranges button{font:inherit;font-size:13px;white-space:nowrap;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:999px;padding:4px 10px}
+.chips button[aria-pressed=true],.ranges button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--card)}
+.ranges{display:flex;gap:6px;margin:6px 0}
+.ranges button{flex:1;padding:4px 0}
+.trend .head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 2px 0;line-height:1.4}
+.trend .head b{font-size:18px;font-variant-numeric:tabular-nums}
+.trend .head span{font-size:14px;font-variant-numeric:tabular-nums}
+.trend .head .up{color:var(--up)}.trend .head .down{color:var(--down)}
+.trend .head small{color:var(--sub);font-size:12px;width:100%}
+#trendplot{width:100%;height:240px}
 .fig{margin:0 0 1.4em;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 6px 6px}
 .fig h3{font-size:14px;margin:0 6px 4px;line-height:1.5}
 .fig .plot{width:100%;min-height:260px}
@@ -84,10 +97,11 @@ async function show(i) {
     `<span class="ret ${r.return_pct >= 0 ? "up" : "down"}">S&amp;P500 ${r.return_pct >= 0 ? "+" : ""}${r.return_pct.toFixed(2)}%</span>`;
   const links = r.links.length ? `<div class="links">出典：${r.links.map((l) =>
     `<a href="${esc(l.url)}" rel="noopener noreferrer" target="_blank">${esc(l.title || l.url)}</a>`).join("、")}</div>` : "";
-  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) +
+  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` +
     r.blocks.map((b, k) => `<p>${body(b.text)}</p>` + (b.figure ?
       `<figure class="fig"><h3>${esc(b.figure.title)}</h3><div class="plot" id="plot${k}"></div><small>${esc(b.figure.note)}</small></figure>` : "")).join("") + links;
   window.scrollTo(0, 0);
+  drawTrend(r.date);
   const figs = r.blocks.map((b, k) => [b, k]).filter(([b]) => b.figure);
   if (figs.length) {
     await loadPlotly();
@@ -146,6 +160,103 @@ function boardHtml(items) {
     const wide = x.name.length > 14 ? ' class="wide"' : "";
     return `<div${wide}><div class="n">${esc(x.name)}</div><span class="v">${level}</span> ${ch}</div>`;
   }).join("") + `</section>`;
+}
+
+// 期間を切り替えて見る推移
+const RANGES = [["1w", "1週間"], ["1m", "1ヶ月"], ["ytd", "年初来"], ["1y", "1年"], ["5y", "5年"]];
+let seriesData = null;
+let trendKey = "sp500";
+let trendRange = "1m";
+try {
+  trendKey = localStorage.getItem("nippo:trendKey") || trendKey;
+  trendRange = localStorage.getItem("nippo:trendRange") || trendRange;
+} catch (e) {}
+let trendDate = null;
+
+function rangeStart(end, key) {
+  const t = new Date(end + "T00:00:00");
+  if (key === "1w") t.setDate(t.getDate() - 7);
+  if (key === "1m") t.setMonth(t.getMonth() - 1);
+  if (key === "ytd") { t.setMonth(0); t.setDate(0); }
+  if (key === "1y") t.setFullYear(t.getFullYear() - 1);
+  if (key === "5y") t.setFullYear(t.getFullYear() - 5);
+  return t.toISOString().slice(0, 10);
+}
+
+// 起点は、期間の始まりより前の最後の値（年初来なら昨年末）
+function cut(s, end, key) {
+  let hi = s.d.length - 1;
+  while (hi >= 0 && s.d[hi] > end) hi--;
+  if (hi < 1) return null;
+  const start = rangeStart(s.d[hi], key);
+  let lo = hi;
+  while (lo > 0 && s.d[lo] > start) lo--;
+  let d = s.d.slice(lo, hi + 1), v = s.v.slice(lo, hi + 1);
+  if (key === "5y") {
+    // 5年は週ごとの最後の値に間引く
+    const keep = [];
+    for (let i = 0; i < d.length; i++) {
+      const wk = Math.floor((new Date(d[i] + "T00:00:00") / 86400000 + 3) / 7);
+      const next = i + 1 < d.length ? Math.floor((new Date(d[i + 1] + "T00:00:00") / 86400000 + 3) / 7) : null;
+      if (i === 0 || next !== wk) keep.push(i);
+    }
+    d = keep.map((i) => d[i]); v = keep.map((i) => v[i]);
+  }
+  return {d, v, full: s.d[lo] <= start};
+}
+
+async function drawTrend(end) {
+  trendDate = end;
+  const box = $("trend");
+  if (!box) return;
+  if (!seriesData) {
+    try { seriesData = await fetch("data/series.json").then((x) => x.json()); } catch (e) { box.remove(); return; }
+  }
+  if (!seriesData.some((s) => s.key === trendKey)) trendKey = seriesData[0].key;
+  const s = seriesData.find((x) => x.key === trendKey);
+  const c = cut(s, end, trendRange);
+  const chips = seriesData.map((x) => `<button type="button" data-k="${x.key}" aria-pressed="${x.key === trendKey}">${esc(x.name)}</button>`).join("");
+  const ranges = RANGES.map(([k, l]) => `<button type="button" data-r="${k}" aria-pressed="${k === trendRange}">${l}</button>`).join("");
+  let head = `<b>${esc(s.name)}</b>`;
+  if (c) {
+    const last = c.v[c.v.length - 1], first = c.v[0];
+    const pct = (last / first - 1) * 100;
+    const diff = last - first;
+    const isRate = s.key === "tnx";
+    const chg = isRate ? `${diff >= 0 ? "+" : ""}${num(diff * 100, 0)}bp` : `${pct >= 0 ? "+" : ""}${num(pct, 2)}%`;
+    head += ` <b>${num(last, s.digits)}${s.unit}</b> <span class="${diff > 0 ? "up" : diff < 0 ? "down" : ""}">${RANGES.find((r) => r[0] === trendRange)[1]}で ${chg}</span>` +
+      `<small>${c.d[0].replace(/-/g, "/")} → ${c.d[c.d.length - 1].replace(/-/g, "/")}${c.full ? "" : "（データのある期間だけ）"}</small>`;
+  }
+  box.innerHTML = `<div class="chips">${chips}</div><div class="ranges">${ranges}</div><div class="head">${head}</div><div id="trendplot"></div>`;
+  box.querySelectorAll("[data-k]").forEach((b) => b.onclick = () => { trendKey = b.dataset.k; save(); drawTrend(trendDate); });
+  box.querySelectorAll("[data-r]").forEach((b) => b.onclick = () => { trendRange = b.dataset.r; save(); drawTrend(trendDate); });
+  const on = box.querySelector('[aria-pressed="true"][data-k]');
+  if (on) on.scrollIntoView({block: "nearest", inline: "center"});
+  if (!c) return;
+  await loadPlotly();
+  const css = getComputedStyle(document.documentElement);
+  const up = c.v[c.v.length - 1] >= c.v[0];
+  const color = css.getPropertyValue(up ? "--up" : "--down").trim();
+  const line = css.getPropertyValue("--line").trim();
+  const sub = css.getPropertyValue("--sub").trim();
+  const ax = {gridcolor: line, zerolinecolor: line, tickfont: {color: sub, size: 11}, automargin: true, fixedrange: true};
+  Plotly.newPlot("trendplot", [
+    {x: c.d, y: c.v, type: "scatter", mode: "lines", line: {color, width: 2}, hovertemplate: "%{x|%Y/%m/%d} %{y:,." + s.digits + "f}" + s.unit + "<extra></extra>"},
+    {x: [c.d[0], c.d[c.d.length - 1]], y: [c.v[0], c.v[0]], type: "scatter", mode: "lines", line: {color: sub, width: 1, dash: "dot"}, hoverinfo: "skip"}
+  ], {
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", showlegend: false,
+    margin: {l: 8, r: 8, t: 8, b: 8}, font: {color: css.getPropertyValue("--fg").trim()},
+    xaxis: Object.assign({}, ax, {type: "date", tickformat: trendRange === "5y" ? "%Y" : (trendRange === "1w" || trendRange === "1m") ? "%-m/%-d" : trendRange === "1y" ? "%y/%-m" : "%-m月"}),
+    yaxis: Object.assign({}, ax, {side: "right", tickformat: ",." + (s.digits > 1 && s.key !== "tnx" ? 0 : s.digits) + "f"}),
+    hovermode: "x"
+  }, {displayModeBar: false, responsive: true});
+}
+
+function save() {
+  try {
+    localStorage.setItem("nippo:trendKey", trendKey);
+    localStorage.setItem("nippo:trendRange", trendRange);
+  } catch (e) {}
 }
 
 async function start() {
