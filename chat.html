@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AIに聞く｜積立の日報</title>
+<meta name="description" content="その日の日報をもとに、積立の疑問をAIに聞けます。">
+<meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{--bg:#f7f5f0;--fg:#1d1f23;--sub:#5f6368;--line:#e2ded5;--card:#fff;--accent:#2f5d8a;--me:#e6eef6;--warn:#c0392b}
+@media (prefers-color-scheme: dark){:root{--bg:#16181c;--fg:#e8e6e1;--sub:#9aa0a6;--line:#2c3036;--card:#1e2126;--accent:#8ab4e0;--me:#23303d;--warn:#ef6b5b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.85 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:680px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+header h1{font-size:15px;font-weight:600;margin:0;color:var(--sub);letter-spacing:.05em}
+a{color:var(--accent)}
+.back{font-size:15px;text-decoration:none}
+.basis{color:var(--sub);font-size:14px;margin:4px 0 12px}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:0 0 10px}
+summary{cursor:pointer;font-size:15px;font-weight:600}
+details p.hint{font-size:13px;color:var(--sub);margin:6px 0;line-height:1.6}
+label{display:block;font-size:13px;color:var(--sub);margin:8px 0 2px}
+input,textarea{width:100%;font:inherit;font-size:16px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+textarea{resize:vertical;line-height:1.6}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+button{font:inherit;font-size:15px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:8px 14px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--card);font-weight:600}
+button:disabled{opacity:.5}
+.saved{font-size:13px;color:var(--sub);margin-left:8px}
+#log{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.msg{white-space:pre-wrap;word-break:break-word;border-radius:12px;padding:10px 12px;line-height:1.8;font-size:16px}
+.msg.user{align-self:flex-end;max-width:88%;background:var(--me)}
+.msg.assistant{background:var(--card);border:1px solid var(--line)}
+.msg.err{color:var(--warn);font-size:14px;background:none;border:0;padding:0}
+.empty{color:var(--sub);font-size:15px}
+.empty button{display:block;width:100%;text-align:left;margin:6px 0;font-size:15px}
+.ask{position:sticky;bottom:0;background:var(--bg);padding:8px 0 calc(8px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:flex-end}
+.ask textarea{flex:1;min-height:46px;max-height:40vh}
+.tools{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.note{color:var(--sub);font-size:13px;line-height:1.7;border-top:1px solid var(--line);margin-top:16px;padding-top:10px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="./">← 日報</a>
+    <h1>AIに聞く</h1>
+  </header>
+  <p class="basis" id="basis">読み込み中…</p>
+
+  <details id="passbox">
+    <summary>合言葉</summary>
+    <p class="hint">いまは合言葉を知っている人だけが使えます。この端末に覚えておきます。</p>
+    <input id="pass" type="password" autocomplete="off" aria-label="合言葉">
+    <div style="margin-top:8px"><button id="savepass">覚えておく</button><span class="saved" id="passok"></span></div>
+  </details>
+
+  <details id="mebox">
+    <summary>自分のこと（入れると、自分の数字とルールで答えます）</summary>
+    <p class="hint">どれも任意です。この端末の中にだけ保存し、質問を送るときだけAIに渡します。</p>
+    <div class="row">
+      <div><label for="monthly">毎月の積立額（円）</label><input id="monthly" inputmode="numeric"></div>
+      <div><label for="cash">投資に回せる現金（円）</label><input id="cash" inputmode="numeric"></div>
+      <div><label for="value">いまの評価額（円）</label><input id="value" inputmode="numeric"></div>
+      <div><label for="cost">これまでに積み立てた額（円）</label><input id="cost" inputmode="numeric"></div>
+    </div>
+    <label for="rule">自分で決めたルール（例：暴落しても売らない。下がったら現金の半分までは買い増す）</label>
+    <textarea id="rule" rows="3" maxlength="600"></textarea>
+    <div style="margin-top:8px"><button id="saveme">保存</button><span class="saved" id="meok"></span></div>
+  </details>
+
+  <div id="log"></div>
+
+  <div class="ask">
+    <textarea id="q" rows="2" maxlength="1500" placeholder="聞きたいことを書く" aria-label="質問"></textarea>
+    <button class="primary" id="send">送る</button>
+  </div>
+  <div class="tools"><button id="clear">この日の会話を消す</button></div>
+
+  <p class="note">送った質問、「自分のこと」、直近の会話は、答えを作るために Anthropic 社のAI（Claude）に送られます。こちらのサーバーには残しません。会話はこの端末の中にだけ残ります。
+AIは間違えることがあります。売買を勧めるものではなく、どうするかを決めるのはご自身です。</p>
+</main>
+<script>
+// その日の日報をもとにAIと話す。会話と自分の情報は端末の中（localStorage）にだけ置く
+const WORKER_URL = "";
+const $ = (id) => document.getElementById(id);
+let date = null;
+let turns = [];
+const NUMS = ["monthly", "cash", "value", "cost"];
+const STARTERS = ["今日の動きを、積立の目線でひとことで言うと？", "下がったとき、どう考えればいいですか？", "自分のルールを決めるには、何から考えればいいですか？"];
+
+function load(k, d) {
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; }
+}
+function store(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; }
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+function toNum(s) {
+  const v = Number(String(s || "").replace(/[,，円\s]/g, "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)));
+  return String(s || "").trim() && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+}
+
+function profile() {
+  const p = load("nippo:profile", null);
+  if (!p) return null;
+  const has = NUMS.some((k) => p[k] !== null && p[k] !== undefined) || (p.rule || "").trim();
+  return has ? p : null;
+}
+
+function memory() {
+  const all = load("nippo:chat", {});
+  return Object.keys(all).filter((d) => d < date && all[d].length).sort().slice(-3).map((d) => ({date: d, turns: all[d]}));
+}
+
+function render() {
+  const log = $("log");
+  if (!turns.length) {
+    log.innerHTML = `<div class="empty">たとえば：${STARTERS.map((s) => `<button data-q="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+    log.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => { $("q").value = b.dataset.q; $("q").focus(); }));
+    return;
+  }
+  log.innerHTML = turns.map((t) => `<div class="msg ${t.role}">${esc(t.content)}</div>`).join("");
+}
+
+function saveTurns() {
+  const all = load("nippo:chat", {});
+  all[date] = turns;
+  // 残すのは直近7日分
+  const keep = Object.keys(all).sort().slice(-7);
+  store("nippo:chat", Object.fromEntries(keep.map((d) => [d, all[d]])));
+}
+
+async function send() {
+  const q = $("q").value.trim();
+  const pass = load("nippo:pass", "");
+  if (!q) return;
+  if (!WORKER_URL) { showErr("まだ準備中です。"); return; }
+  if (!pass) { $("passbox").open = true; $("pass").focus(); return; }
+  turns.push({role: "user", content: q});
+  $("q").value = "";
+  render();
+  $("send").disabled = true;
+  const wait = document.createElement("div");
+  wait.className = "msg assistant";
+  wait.textContent = "考えています…";
+  $("log").append(wait);
+  wait.scrollIntoView({block: "nearest"});
+  try {
+    const r = await fetch(WORKER_URL, {method: "POST", headers: {"content-type": "application/json", "x-pass": pass},
+      body: JSON.stringify({date, messages: turns.slice(-20), profile: profile(), memory: memory()})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.text) throw new Error(d.error || "つながりませんでした。通信を確かめて、もう一度送ってください。");
+    turns.push({role: "assistant", content: d.text});
+    saveTurns();
+    render();
+  } catch (e) {
+    turns.pop();
+    $("q").value = q;
+    render();
+    showErr(e.message);
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+function showErr(msg) {
+  const el = document.createElement("div");
+  el.className = "msg err";
+  el.textContent = msg;
+  $("log").append(el);
+}
+
+function fillMe() {
+  const p = load("nippo:profile", {}) || {};
+  NUMS.forEach((k) => { $(k).value = p[k] ?? ""; });
+  $("rule").value = p.rule || "";
+}
+
+$("saveme").addEventListener("click", () => {
+  const p = {rule: $("rule").value.trim().slice(0, 600), updated: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)};
+  NUMS.forEach((k) => { p[k] = toNum($(k).value); });
+  $("meok").textContent = store("nippo:profile", p) ? "保存しました" : "保存できませんでした";
+  fillMe();
+});
+$("savepass").addEventListener("click", () => {
+  $("passok").textContent = store("nippo:pass", $("pass").value.trim()) ? "覚えました" : "覚えられませんでした";
+});
+$("send").addEventListener("click", send);
+$("clear").addEventListener("click", () => {
+  if (!turns.length || !confirm("この日の会話を消しますか？")) return;
+  turns = [];
+  saveTurns();
+  render();
+});
+
+async function start() {
+  const index = await fetch("data/index.json", {cache: "no-cache"}).then((x) => x.json());
+  const want = location.hash.slice(1);
+  date = (index.find((it) => it.date === want) || index[0]).date;
+  const [y, m, d] = date.split("-").map(Number);
+  $("basis").textContent = `${m}月${d}日の日報をもとに答えます`;
+  turns = load("nippo:chat", {})[date] || [];
+  fillMe();
+  $("pass").value = load("nippo:pass", "");
+  if (!$("pass").value) $("passbox").open = true;
+  render();
+}
+start().catch(() => { $("basis").textContent = "日報を読み込めませんでした。通信を確かめて、もう一度開いてください。"; });
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>

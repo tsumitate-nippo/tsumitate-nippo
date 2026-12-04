@@ -54,6 +54,7 @@ h3.sec{font-size:13px;color:var(--sub);margin:0 0 4px;font-weight:600}
 .fig h3{font-size:14px;margin:0 6px 4px;line-height:1.5}
 .fig .plot{width:100%;min-height:260px}
 .fig small{display:block;color:var(--sub);font-size:12px;line-height:1.6;margin:4px 6px 0}
+.askai{display:block;text-align:center;margin:20px 0 0;padding:12px;border-radius:10px;background:var(--accent);color:var(--card);font-weight:600;text-decoration:none;font-size:16px}
 .nav{display:flex;justify-content:space-between;gap:8px;margin-top:16px}
 .nav button{flex:1;font:inherit;font-size:15px;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .nav button:disabled{opacity:.35}
@@ -66,6 +67,7 @@ h3.sec{font-size:13px;color:var(--sub);margin:0 0 4px;font-weight:600}
     <select id="pick" aria-label="日付を選ぶ"></select>
   </header>
   <article id="report"><p class="date">読み込み中…</p></article>
+  <a class="askai" id="askai" href="chat.html">この日の日報について、AIに聞く →</a>
   <div class="nav"><button id="older">← 前の日</button><button id="newer">次の日 →</button></div>
   <p class="note">市場の動きを長期の積立の目線で読むための読み物です。特定の商品の売買を勧めるものではありません。本文はAIが書いています。</p>
 </main>
@@ -96,6 +98,7 @@ async function show(i) {
   $("older").disabled = i >= index.length - 1;
   $("newer").disabled = i <= 0;
   history.replaceState(null, "", "#" + item.date);
+  $("askai").href = "chat.html#" + item.date;
   const r = await fetch(`data/reports/${item.date}.json`).then((x) => x.json());
   const ret = r.return_pct == null ? "" :
     `<span class="ret ${r.return_pct >= 0 ? "up" : "down"}">S&amp;P500 ${r.return_pct >= 0 ? "+" : ""}${r.return_pct.toFixed(2)}%</span>`;
