@@ -101,12 +101,16 @@ async function show(i) {
     `<span class="ret ${r.return_pct >= 0 ? "up" : "down"}">S&amp;P500 ${r.return_pct >= 0 ? "+" : ""}${r.return_pct.toFixed(2)}%</span>`;
   const links = r.links.length ? `<div class="links">出典：${r.links.map((l) =>
     `<a href="${esc(l.url)}" rel="noopener noreferrer" target="_blank">${esc(l.title || l.url)}</a>`).join("、")}</div>` : "";
-  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` + newsHtml(r.news) +
+  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` + (r.heatmap ? `<figure class="fig"><h3>${esc(r.heatmap.title)}</h3><div class="plot" id="heatplot" style="height:460px"></div><small>${esc(r.heatmap.note)}</small></figure>` : "") + newsHtml(r.news) +
     r.blocks.map((b, k) => `<p>${body(b.text)}</p>` + (b.figure ?
       `<figure class="fig"><h3>${esc(b.figure.title)}</h3><div class="plot" id="plot${k}"></div><small>${esc(b.figure.note)}</small></figure>` : "")).join("") + links;
   window.scrollTo(0, 0);
   drawTrend(r.date);
   const figs = r.blocks.map((b, k) => [b, k]).filter(([b]) => b.figure);
+  if (r.heatmap) {
+    await loadPlotly();
+    drawHeatmap(document.getElementById("heatplot"), r.heatmap.figure);
+  }
   if (figs.length) {
     await loadPlotly();
     for (const [b, k] of figs) drawFigure(document.getElementById("plot" + k), b.figure.figure);
@@ -164,6 +168,12 @@ function boardHtml(items) {
     const wide = x.name.length > 14 ? ' class="wide"' : "";
     return `<div${wide}><div class="n">${esc(x.name)}</div><span class="v">${level}</span> ${ch}</div>`;
   }).join("") + `</section>`;
+}
+
+// ヒートマップは地色だけページに合わせ、セルの色はそのまま使う
+function drawHeatmap(el, fig) {
+  const layout = Object.assign({}, fig.layout, {paper_bgcolor: "rgba(0,0,0,0)", autosize: true, width: undefined, height: 460});
+  Plotly.newPlot(el, fig.data, layout, {displayModeBar: false, responsive: true});
 }
 
 // 期間を切り替えて見る推移
