@@ -56,7 +56,7 @@ button:disabled{opacity:.5}
   <details id="passbox">
     <summary>合言葉</summary>
     <p class="hint">いまは合言葉を知っている人だけが使えます。この端末に覚えておきます。</p>
-    <input id="pass" type="password" autocomplete="off" aria-label="合言葉">
+    <input id="pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="合言葉">
     <div style="margin-top:8px"><button id="savepass">覚えておく</button><span class="saved" id="passok"></span></div>
   </details>
 
@@ -154,7 +154,7 @@ async function send() {
   $("log").append(wait);
   wait.scrollIntoView({block: "nearest"});
   try {
-    const r = await fetch(WORKER_URL, {method: "POST", headers: {"content-type": "application/json", "x-pass": pass},
+    const r = await fetch(WORKER_URL, {method: "POST", headers: {"content-type": "application/json", "x-pass": encodeURIComponent(pass)},
       body: JSON.stringify({date, messages: turns.slice(-20), profile: profile(), memory: memory()})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.text) throw new Error(d.error || "つながりませんでした。通信を確かめて、もう一度送ってください。");
@@ -191,7 +191,7 @@ $("saveme").addEventListener("click", () => {
   fillMe();
 });
 $("savepass").addEventListener("click", () => {
-  $("passok").textContent = store("nippo:pass", $("pass").value.trim()) ? "覚えました" : "覚えられませんでした";
+  $("passok").textContent = store("nippo:pass", $("pass").value.normalize("NFC").trim()) ? "覚えました" : "覚えられませんでした";
 });
 $("send").addEventListener("click", send);
 $("clear").addEventListener("click", () => {
