@@ -36,6 +36,10 @@ button:disabled{opacity:.5}
 .msg{white-space:pre-wrap;word-break:break-word;border-radius:12px;padding:10px 12px;line-height:1.8;font-size:16px}
 .msg.user{align-self:flex-end;max-width:88%;background:var(--me)}
 .msg.assistant{background:var(--card);border:1px solid var(--line)}
+.fig{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:-4px}
+.fig h3{font-size:14px;margin:0 0 4px;font-weight:600}
+.fig svg{display:block;width:100%;height:auto}
+.fig p{font-size:12px;color:var(--sub);margin:4px 0 0;line-height:1.6}
 .msg.err{color:var(--warn);font-size:14px;background:none;border:0;padding:0}
 .empty{color:var(--sub);font-size:15px}
 .empty button{display:block;width:100%;text-align:left;margin:6px 0;font-size:15px}
@@ -127,7 +131,29 @@ function render() {
     log.querySelectorAll("[data-q]").forEach((b) => b.addEventListener("click", () => { $("q").value = b.dataset.q; $("q").focus(); }));
     return;
   }
-  log.innerHTML = turns.map((t) => `<div class="msg ${t.role}">${esc(t.content)}</div>`).join("");
+  log.innerHTML = turns.map((t) => `<div class="msg ${t.role}">${esc(t.content)}</div>` + (t.chart ? chartHtml(t.chart) : "")).join("");
+}
+
+// 仮の例の内訳（元本の上に、戻った時点の含み益を積む）。数字は中継が前提から計算したもの
+function man(v) { return (v / 1e4).toFixed(v >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "万円"; }
+function chartHtml(c) {
+  const bars = [["今ある分", c.held, c.heldGain], ["買い足す分", c.added, c.addedGain]].filter((b) => b[1] > 0);
+  if (!bars.length) return "";
+  const W = 320, H = 210, top = 26, base = 180, max = Math.max(...bars.map((b) => b[1] + Math.max(b[2], 0))) * 1.08;
+  const y = (v) => base - (v / max) * (base - top), bw = 84;
+  const g = bars.map((b, i) => {
+    const x = 50 + i * 140, gain = b[2], up = Math.max(gain, 0);
+    return `<rect x="${x}" y="${y(b[1])}" width="${bw}" height="${base - y(b[1])}" fill="var(--line)"/>`
+      + `<rect x="${x}" y="${y(b[1] + up)}" width="${bw}" height="${y(b[1]) - y(b[1] + up)}" fill="var(--accent)"/>`
+      + `<text x="${x + bw / 2}" y="${y(b[1] + up) - 6}" text-anchor="middle" font-size="13" fill="var(--fg)">${gain >= 0 ? "+" : "−"}${man(Math.abs(gain))}</text>`
+      + `<text x="${x + bw / 2}" y="${(y(b[1]) + base) / 2 + 4}" text-anchor="middle" font-size="11" fill="var(--sub)">元本 ${man(b[1])}</text>`
+      + `<text x="${x + bw / 2}" y="${base + 18}" text-anchor="middle" font-size="12" fill="var(--fg)">${b[0]}</text>`;
+  }).join("");
+  const total = bars.reduce((a, b) => a + b[2], 0);
+  const cond = [`基準価額が${c.rise > 0 ? "+" : ""}${c.rise}%`, c.months ? `毎月${man(c.monthly)}を${c.months}回、まっすぐ戻る途中で買う` : ""].filter(Boolean).join("、");
+  return `<div class="fig"><h3>戻った時点の含み益（仮の例）合計 ${total >= 0 ? "+" : "−"}${man(Math.abs(total))}</h3>`
+    + `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="元本と含み益の内訳"><line x1="30" x2="${W - 10}" y1="${base}" y2="${base}" stroke="var(--sub)"/>${g}</svg>`
+    + `<p>前提：${esc(cond)}。為替の動きは含めていません。予測ではありません。</p></div>`;
 }
 
 function saveTurns() {
@@ -158,7 +184,7 @@ async function send() {
       body: JSON.stringify({date, messages: turns.slice(-20), profile: profile(), memory: memory()})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.text) throw new Error(d.error || "つながりませんでした。通信を確かめて、もう一度送ってください。");
-    turns.push({role: "assistant", content: d.text});
+    turns.push(d.chart ? {role: "assistant", content: d.text, chart: d.chart} : {role: "assistant", content: d.text});
     saveTurns();
     render();
   } catch (e) {
