@@ -55,6 +55,10 @@ h3.sec{font-size:13px;color:var(--sub);margin:0 0 4px;font-weight:600}
 .fig h3{font-size:14px;margin:0 6px 4px;line-height:1.5}
 .fig .plot{width:100%;min-height:260px}
 .fig small{display:block;color:var(--sub);font-size:12px;line-height:1.6;margin:4px 6px 0}
+.voice{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:10px 12px;margin:0 0 20px}
+.voice b{display:block;font-size:13px;color:var(--sub);margin-bottom:2px}
+.voice p{margin:0 0 4px}
+.voice a{color:var(--accent);font-size:14px}
 .askai{display:block;text-align:center;margin:20px 0 0;padding:12px;border-radius:10px;background:var(--accent);color:var(--card);font-weight:600;text-decoration:none;font-size:16px}
 .nav{display:flex;justify-content:space-between;gap:8px;margin-top:16px}
 .nav button{flex:1;font:inherit;font-size:15px;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
@@ -105,10 +109,11 @@ async function show(i) {
     `<span class="ret ${r.return_pct >= 0 ? "up" : "down"}">S&amp;P500 ${r.return_pct >= 0 ? "+" : ""}${r.return_pct.toFixed(2)}%</span>`;
   const links = r.links.length ? `<div class="links">出典：${r.links.map((l) =>
     `<a href="${esc(l.url)}" rel="noopener noreferrer" target="_blank">${esc(l.title || l.url)}</a>`).join("、")}</div>` : "";
-  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` + (r.heatmap ? `<figure class="fig"><h3>${esc(r.heatmap.title)}</h3><div class="plot" id="heatplot" style="height:460px"></div><small>${esc(r.heatmap.note)}</small></figure>` : "") + newsHtml(r.news) +
+  $("report").innerHTML = `<p class="date">${fmtDate(r.date)}　${ret}</p><h2>${esc(r.headline)}</h2>` + voiceHtml(r) + boardHtml(r.board) + `<section class="trend" id="trend" aria-label="期間の推移"></section>` + (r.heatmap ? `<figure class="fig"><h3>${esc(r.heatmap.title)}</h3><div class="plot" id="heatplot" style="height:460px"></div><small>${esc(r.heatmap.note)}</small></figure>` : "") + newsHtml(r.news) +
     r.blocks.map((b, k) => `<p>${body(b.text)}</p>` + (b.figure ?
       `<figure class="fig"><h3>${esc(b.figure.title)}</h3><div class="plot" id="plot${k}"></div><small>${esc(b.figure.note)}</small></figure>` : "")).join("") + links;
   window.scrollTo(0, 0);
+  if (r.voice && i === 0) personalVoice(r.date);
   drawTrend(r.date);
   const figs = r.blocks.map((b, k) => [b, k]).filter(([b]) => b.figure);
   if (r.heatmap) {
@@ -119,6 +124,34 @@ async function show(i) {
     await loadPlotly();
     for (const [b, k] of figs) drawFigure(document.getElementById("plot" + k), b.figure.figure);
   }
+}
+
+// 声かけ：相場が大きく動いた日だけ出す。本人が受け取ると決めていれば、最新の日報で1回だけ自分向けの文を作って端末に残す
+const WORKER_URL = "https://nippo-chat.tsumitate-nippo.workers.dev/";
+function saved(k, d) {
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; }
+}
+function voiceHtml(r) {
+  if (!r.voice) return "";
+  const mine = saved("nippo:voice", {})[r.date];
+  return `<aside class="voice"><b id="voicewho">${mine ? "あなたへの声かけ" : "声かけ"}</b><p id="voicetext">${esc(mine || r.voice)}</p>`
+    + `<a href="chat.html#${r.date}">気になること・不安なことを、AIに聞く →</a></aside>`;
+}
+async function personalVoice(date) {
+  const p = saved("nippo:profile", null), pass = saved("nippo:pass", ""), all = saved("nippo:voice", {});
+  if (!p || !p.voice || !pass || all[date]) return;
+  try {
+    const r = await fetch(WORKER_URL, {method: "POST", headers: {"content-type": "application/json", "x-pass": encodeURIComponent(pass)},
+      body: JSON.stringify({kind: "voice", date, profile: p})});
+    const d = await r.json();
+    if (!r.ok || !d.personal) return;
+    all[date] = d.text;
+    const keep = Object.keys(all).sort().slice(-7);
+    localStorage.setItem("nippo:voice", JSON.stringify(Object.fromEntries(keep.map((k) => [k, all[k]]))));
+    if (index[pos].date !== date) return;
+    $("voicewho").textContent = "あなたへの声かけ";
+    $("voicetext").textContent = d.text;
+  } catch {}
 }
 
 // 図の部品は、図のある日だけ読み込む

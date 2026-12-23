@@ -28,6 +28,11 @@ details p.hint{font-size:13px;color:var(--sub);margin:6px 0;line-height:1.6}
 label{display:block;font-size:13px;color:var(--sub);margin:8px 0 2px}
 input,textarea{width:100%;font:inherit;font-size:16px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 textarea{resize:vertical;line-height:1.6}
+select{width:100%;font:inherit;font-size:16px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+details.sub{background:none;margin:10px 0 0}
+.pol{background:var(--me);border-radius:8px;padding:8px 10px;margin:10px 0 4px;font-size:16px;line-height:1.7}
+.chk{display:flex;gap:8px;align-items:flex-start;margin-top:12px;line-height:1.6}
+.chk input{width:auto;margin-top:4px;flex:none}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
 button{font:inherit;font-size:15px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:8px 14px}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--card);font-weight:600}
@@ -67,7 +72,7 @@ button:disabled{opacity:.5}
 
   <details id="mebox">
     <summary>自分のこと（入れると、自分の数字とルールで答えます）</summary>
-    <p class="hint">どれも任意です。この端末の中にだけ保存し、質問を送るときだけAIに渡します。</p>
+    <p class="hint">どれも任意です。この端末の中にだけ保存し、質問を送るときと、下の声かけを受け取るときだけAIに渡します。</p>
     <div class="row">
       <div><label for="monthly">毎月の積立額（円）</label><input id="monthly" inputmode="numeric"></div>
       <div><label for="cash">投資に回せる現金（円）</label><input id="cash" inputmode="numeric"></div>
@@ -76,6 +81,16 @@ button:disabled{opacity:.5}
     </div>
     <label for="rule">自分で決めたルール（例：暴落しても売らない。下がったら現金の半分までは買い増す）</label>
     <textarea id="rule" rows="3" maxlength="600"></textarea>
+    <details class="sub" id="polbox">
+      <summary>ルールの案をAIと作る</summary>
+      <label for="goal">何のために、どれくらいの期間続けますか？（例：老後のために20年続ける）</label>
+      <input id="goal" maxlength="200">
+      <label for="crash">もし持っている資産が30%下がったら、どうしますか？</label>
+      <select id="crash"><option value="">選んでください</option></select>
+      <div style="margin-top:8px"><button id="mkpol">案を作る</button><span class="saved" id="polok"></span></div>
+      <div id="polout" hidden><p class="pol" id="polrule"></p><p class="hint" id="polnote"></p><button id="usepol">この案をルールの欄に入れる</button></div>
+    </details>
+    <label class="chk"><input type="checkbox" id="voice"><span>相場が大きく動いた日に、自分に合わせた声かけを受け取る（その日に日報を開くと、上の情報をAIに送ります）</span></label>
     <div style="margin-top:8px"><button id="saveme">保存</button><span class="saved" id="meok"></span></div>
   </details>
 
@@ -87,7 +102,7 @@ button:disabled{opacity:.5}
   </div>
   <div class="tools"><button id="clear">この日の会話を消す</button></div>
 
-  <p class="note">送った質問、「自分のこと」、直近の会話は、答えを作るために Anthropic 社のAI（Claude）に送られます。こちらのサーバーには残しません。会話はこの端末の中にだけ残ります。
+  <p class="note">送った質問、ルールの案を作るための答え、「自分のこと」、直近の会話は、答えや声かけを作るために Anthropic 社のAI（Claude）に送られます。こちらのサーバーには残しません。会話はこの端末の中にだけ残ります。
 AIは間違えることがあります。売買を勧めるものではなく、どうするかを決めるのはご自身です。</p>
 </main>
 <script>
@@ -97,6 +112,7 @@ const $ = (id) => document.getElementById(id);
 let date = null;
 let turns = [];
 const NUMS = ["monthly", "cash", "value", "cost"];
+const CRASH = ["何もせず持ち続ける", "積立を続け、余裕があれば買い増す", "一部を売る", "全部売る", "その時になってみないと分からない"];
 const STARTERS = ["今日の動きを、積立の目線でひとことで言うと？", "下がったとき、どう考えればいいですか？", "自分のルールを決めるには、何から考えればいいですか？"];
 
 function load(k, d) {
@@ -209,13 +225,43 @@ function fillMe() {
   const p = load("nippo:profile", {}) || {};
   NUMS.forEach((k) => { $(k).value = p[k] ?? ""; });
   $("rule").value = p.rule || "";
+  $("voice").checked = !!p.voice;
 }
 
 $("saveme").addEventListener("click", () => {
-  const p = {rule: $("rule").value.trim().slice(0, 600), updated: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)};
+  const p = {rule: $("rule").value.trim().slice(0, 600), voice: $("voice").checked, updated: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)};
   NUMS.forEach((k) => { p[k] = toNum($(k).value); });
   $("meok").textContent = store("nippo:profile", p) ? "保存しました" : "保存できませんでした";
   fillMe();
+});
+// 方針づくり：答えからルールの案を作り、本人が直して保存する
+CRASH.forEach((s) => $("crash").append(new Option(s, s)));
+$("mkpol").addEventListener("click", async () => {
+  const pass = load("nippo:pass", ""), goal = $("goal").value.trim(), crash = $("crash").value;
+  if (!pass) { $("passbox").open = true; $("pass").focus(); return; }
+  if (!goal || !crash) { $("polok").textContent = "二つの質問に答えてください"; return; }
+  $("mkpol").disabled = true;
+  $("polok").textContent = "考えています…";
+  try {
+    const r = await fetch(WORKER_URL, {method: "POST", headers: {"content-type": "application/json", "x-pass": encodeURIComponent(pass)},
+      body: JSON.stringify({kind: "policy", answers: {goal, crash}})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.rule) throw new Error(d.error || "つながりませんでした。もう一度押してください。");
+    $("polrule").textContent = d.rule;
+    $("polnote").textContent = d.note;
+    $("polout").hidden = false;
+    $("polok").textContent = "";
+  } catch (e) {
+    $("polok").textContent = e.message;
+  } finally {
+    $("mkpol").disabled = false;
+  }
+});
+$("usepol").addEventListener("click", () => {
+  if ($("rule").value.trim() && !confirm("いまのルールを、この案に置きかえますか？")) return;
+  $("rule").value = $("polrule").textContent;
+  $("meok").textContent = "自分の言葉に直して、保存を押してください";
+  $("rule").focus();
 });
 $("savepass").addEventListener("click", () => {
   $("passok").textContent = store("nippo:pass", $("pass").value.normalize("NFC").trim()) ? "覚えました" : "覚えられませんでした";
